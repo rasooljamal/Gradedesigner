@@ -1,1 +1,179 @@
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>مصمم الدرجات</title>
+<style>
+body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background:#e0f7fa; margin:0; padding:0; text-align:center; -webkit-user-select:none; -webkit-touch-callout:none;}
+h1 { color:#0277bd; margin-bottom:10px; }
+#controls { margin:10px auto; background:#ffffff; padding:15px; border-radius:15px; width:95%; max-width:900px; box-shadow:0 5px 15px rgba(0,0,0,0.2);}
+#controls input, #controls button, #controls textarea { margin:5px; padding:7px 10px; border-radius:5px; border:1px solid #ccc; font-size:14px; width:calc(50% - 20px);}
+#controls button { background: linear-gradient(to right,#2196f3,#64b5f6); color:#fff; border:none; cursor:pointer; transition:0.3s; }
+#controls button:hover { background: linear-gradient(to right,#1976d2,#42a5f5); }
+#gradesWrapper { position:relative; width:595px; height:842px; margin:auto; overflow:hidden; border-radius:10px; border:2px solid #2196f3; background-size: cover; background-position:center; touch-action: none; }
+#gridOverlay { position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none; background-image: linear-gradient(to right, rgba(255,0,0,0.2) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,0,0,0.2) 1px, transparent 1px); background-size:50px 50px; display:block; }
+#gradesContainer { position:absolute; top:0; left:0; cursor: grab; transform-origin: top left; }
+table { border-collapse: collapse; border-radius:5px; width:100%; }
+th, td { border:1px solid #000; padding:5px 10px; text-align:center; border-radius:5px; }
+#pageNav { margin-top:10px; font-weight:bold; }
+textarea { height:120px; }
+</style>
+</head>
+<body>
 
+<h1>مصمم الدرجات</h1>
+
+<div id="controls">
+<label>اختر صورة الخلفية:</label>
+<input type="file" id="bgInput"><br>
+<textarea id="namesInput" placeholder="ضع الأسماء هنا (كل اسم بسطر)"></textarea>
+<textarea id="gradesInput" placeholder="ضع الدرجات هنا (كل درجة بسطر)"></textarea><br>
+<label>لون Header:</label><input type="color" id="headerColor" value="#2196f3">
+<label>لون خلفية الجدول:</label><input type="color" id="tableBgColor" value="#ffff99">
+<label>لون النص:</label><input type="color" id="textColor" value="#000000"><br>
+<button onclick="generateTable(currentPage)">عرض المعاينة</button>
+<button onclick="downloadPDF()">تحميل PDF</button>
+<button onclick="zoomTable(1.1)">تكبير</button>
+<button onclick="zoomTable(0.9)">تصغير</button>
+<button onclick="moveTable(-10,0)">⬅</button>
+<button onclick="moveTable(10,0)">➡</button>
+<button onclick="moveTable(0,-10)">⬆</button>
+<button onclick="moveTable(0,10)">⬇</button>
+<button onclick="toggleGrid()">إظهار/إخفاء Grid</button>
+<button onclick="undoStep()">↩ رجوع خطوة</button>
+<div id="pageNav"></div>
+</div>
+
+<div id="gradesWrapper">
+  <div id="gridOverlay"></div>
+  <div id="gradesContainer">
+    <table id="gradesTable">
+      <thead>
+        <tr><th>الدرجة</th><th>الاسم</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+const table = document.getElementById("gradesTable");
+const tbody = table.querySelector("tbody");
+const container = document.getElementById("gradesContainer");
+const wrapper = document.getElementById("gradesWrapper");
+const grid = document.getElementById("gridOverlay");
+let namesAll=[], gradesAll=[], currentPage=0;
+let historyStack=[];
+
+// رفع الخلفية
+document.getElementById("bgInput").addEventListener("change", function(e){
+  const reader = new FileReader();
+  reader.onload = function(){ wrapper.style.backgroundImage = `url(${reader.result})`; }
+  reader.readAsDataURL(e.target.files[0]);
+});
+
+// إنشاء الجدول للمعاينة
+function generateTable(pageIndex=0){
+  tbody.innerHTML="";
+  const headerColor = document.getElementById("headerColor").value;
+  const tableBg = document.getElementById("tableBgColor").value;
+  const textColor = document.getElementById("textColor").value;
+
+  const start = pageIndex*15;
+  const names = namesAll.slice(start,start+15);
+  const grades = gradesAll.slice(start,start+15);
+
+  if(names.length===0){ tbody.innerHTML="<tr><td colspan='2'>لا يوجد بيانات</td></tr>"; return;}
+
+  for(let i=0;i<names.length;i++){
+    const row = tbody.insertRow();
+    row.insertCell(0).textContent = grades[i]; // الدرجة يمين
+    row.insertCell(1).textContent = names[i]; // الاسم يسار
+    row.style.color = textColor;
+  }
+
+  const ths = table.querySelectorAll("th");
+  ths[0].textContent="الدرجة"; ths[1].textContent="الاسم";
+  ths.forEach(th=>{ th.style.backgroundColor = headerColor; th.style.color = textColor; });
+  table.style.backgroundColor = tableBg;
+  table.style.top="0px"; table.style.left="0px"; table.style.transform="scale(1)";
+  updatePageNav();
+}
+
+// تحميل PDF
+function downloadPDF(){
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF('p','pt','a4');
+  const headerColor = document.getElementById("headerColor").value;
+  const tableBg = document.getElementById("tableBgColor").value;
+  const textColor = document.getElementById("textColor").value;
+  const pages = Math.ceil(namesAll.length/15);
+
+  const generatePage = (i)=>{
+    tbody.innerHTML="";
+    const start = i*15;
+    const names = namesAll.slice(start,start+15);
+    const grades = gradesAll.slice(start,start+15);
+    for(let j=0;j<names.length;j++){
+      const row = tbody.insertRow();
+      row.insertCell(0).textContent = grades[j]; // الدرجة يمين
+      row.insertCell(1).textContent = names[j]; // الاسم يسار
+      row.style.color=textColor;
+    }
+    const ths = table.querySelectorAll("th");
+    ths[0].textContent="الدرجة"; ths[1].textContent="الاسم";
+    ths.forEach(th=>{ th.style.backgroundColor = headerColor; th.style.color = textColor; });
+    table.style.backgroundColor = tableBg;
+
+    return html2canvas(wrapper,{backgroundColor:null, scale:2}).then(canvas=>{
+      const imgData = canvas.toDataURL("image/jpeg",1.0);
+      doc.addImage(imgData,'JPEG',0,0,doc.internal.pageSize.getWidth(),doc.internal.pageSize.getHeight());
+      if(i<pages-1) doc.addPage();
+    });
+  }
+
+  (async ()=>{
+    for(let i=0;i<pages;i++) await generatePage(i);
+    doc.save("grades.pdf");
+  })();
+}
+
+// إعداد البيانات
+document.getElementById("namesInput").addEventListener("change", ()=>{
+  namesAll = document.getElementById("namesInput").value.split("\n").filter(n=>n.trim()!=="");
+});
+document.getElementById("gradesInput").addEventListener("change", ()=>{
+  gradesAll = document.getElementById("gradesInput").value.split("\n").filter(g=>g.trim()!=="");
+});
+
+// Drag & Touch + Undo
+let isDragging=false, startX, startY, origX, origY;
+function saveState(){ 
+  if(historyStack.length>20) historyStack.shift();
+  historyStack.push({left:container.style.left, top:container.style.top, scale:container.style.transform}); 
+}
+function undoStep(){ if(historyStack.length==0) return; const last=historyStack.pop(); container.style.left=last.left; container.style.top=last.top; container.style.transform=last.scale;}
+function startDrag(e){ saveState(); isDragging=true; startX=e.clientX||e.touches[0].clientX; startY=e.clientY||e.touches[0].clientY; origX=parseInt(container.style.left)||0; origY=parseInt(container.style.top)||0; }
+function dragMove(e){ if(!isDragging) return; const clientX=e.clientX||e.touches[0].clientX; const clientY=e.clientY||e.touches[0].clientY; container.style.left=(origX+clientX-startX)+"px"; container.style.top=(origY+clientY-startY)+"px"; }
+function endDrag(){ isDragging=false; }
+container.addEventListener("mousedown", startDrag); container.addEventListener("touchstart", startDrag);
+document.addEventListener("mousemove", dragMove); document.addEventListener("touchmove", dragMove);
+document.addEventListener("mouseup", endDrag); document.addEventListener("touchend", endDrag);
+
+// Zoom
+function zoomTable(f){ saveState(); const style=window.getComputedStyle(container); const matrix=new WebKitCSSMatrix(style.transform); container.style.transform=`scale(${matrix.a*f})`; }
+
+// Move buttons
+function moveTable(dx,dy){ saveState(); container.style.left=(parseInt(container.style.left||0)+dx)+"px"; container.style.top=(parseInt(container.style.top||0)+dy)+"px"; }
+
+// Toggle Grid
+function toggleGrid(){ grid.style.display=(grid.style.display=="none")?"block":"none"; }
+
+// Page navigation
+function updatePageNav(){ const pages=Math.ceil(namesAll.length/15); document.getElementById("pageNav").innerHTML=`صفحة ${currentPage+1} من ${pages}`;}
+</script>
+</body>
+</html>
